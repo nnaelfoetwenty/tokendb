@@ -1274,291 +1274,270 @@ footer {
 (() => {
 "use strict";
 
-const API = "https://api.mail.tm";
+const API = "https://dummyinbox.com/api/v1";
 const $ = id => document.getElementById(id);
 
 const state = {
-  address:"",
-  password:"",
-  token:"",
-  messages:[],
-  timer:null,
-  autoRefresh:true,
-  busy:false,
-  selected:null
+  address: "",
+  messages: [],
+  timer: null,
+  autoRefresh: true,
+  busy: false,
+  selected: null
 };
 
-function toast(message){
-  const el=$("toast");
-  el.textContent=message;
+function toast(message) {
+  const el = $("toast");
+  el.textContent = message;
   el.classList.add("show");
   clearTimeout(toast.timer);
-  toast.timer=setTimeout(()=>el.classList.remove("show"),2600);
+  toast.timer = setTimeout(() => el.classList.remove("show"), 2600);
 }
 
-function setStatus(type,text){
-  $("statusDot").className="dot "+type;
-  $("statusText").textContent=text;
+function setStatus(type, text) {
+  $("statusDot").className = "dot " + type;
+  $("statusText").textContent = text;
 }
 
-function setBusy(value){
-  state.busy=value;
-  $("generateBtn").disabled=value;
-  $("generateBtn").textContent=value?"Creating...":"＋ Generate";
+function setBusy(value) {
+  state.busy = value;
+  $("generateBtn").disabled = value;
+  $("generateBtn").textContent = value ? "Creating..." : "＋ Generate";
 }
 
-async function request(path,options={}){
-  const response=await fetch(API+path,{
-    ...options,
-    headers:{
-      "Accept":"application/ld+json, application/json",
-      ...(options.headers||{})
-    }
-  });
-  const data=await response.json().catch(()=>({}));
-  if(!response.ok){
-    throw new Error(data["hydra:description"]||data.message||"API Error "+response.status);
+async function request(path, options = {}) {
+  let response;
+  try {
+    response = await fetch(API + path, {
+      ...options,
+      headers: {
+        "Accept": "application/json",
+        ...(options.headers || {})
+      }
+    });
+  } catch (error) {
+    throw new Error("Tidak bisa menghubungi DummyInbox. Periksa koneksi atau coba lagi.");
+  }
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.error || data.message || "DummyInbox API " + response.status);
   }
   return data;
 }
 
-function getItems(data){
-  return data["hydra:member"]||data.member||[];
-}
-
-function randomString(length=12){
-  const chars="abcdefghijklmnopqrstuvwxyz0123456789";
-  let result="";
-  for(let i=0;i<length;i++)result+=chars[Math.floor(Math.random()*chars.length)];
+function randomString(length = 12) {
+  const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+  let result = "";
+  for (let i = 0; i < length; i++) {
+    result += chars[Math.floor(Math.random() * chars.length)];
+  }
   return result;
 }
 
-function saveSession(){
-  sessionStorage.setItem("tempmail_session",JSON.stringify({
-    address:state.address,password:state.password,token:state.token
+function saveSession() {
+  sessionStorage.setItem("tempmail_session", JSON.stringify({
+    address: state.address
   }));
 }
 
-function clearSession(){
+function clearSession() {
   sessionStorage.removeItem("tempmail_session");
 }
 
-async function generateMailbox(){
-  if(state.busy)return;
+async function generateMailbox() {
+  if (state.busy) return;
   setBusy(true);
-  setStatus("loading","Creating");
-  $("mailStatus").textContent="Preparing your mailbox...";
+  setStatus("loading", "Creating");
+  $("mailStatus").textContent = "Preparing your mailbox...";
 
-  try{
+  try {
     clearInterval(state.timer);
     clearSession();
-    state.token="";
-    state.address="";
-    state.password="";
-    state.messages=[];
+    state.address = "";
+    state.messages = [];
+    state.selected = null;
     $("reader").classList.remove("show");
+    $("emailAddress").textContent = "Creating address...";
     renderMessages();
 
-    const domainData=await request("/domains?page=1");
-    const domains=getItems(domainData).filter(d=>d.isActive&&!d.isPrivate);
-    if(!domains.length)throw new Error("No available email domains.");
+    const data = await request("/inboxes", { method: "POST" });
+    if (!data.address) throw new Error("API tidak mengembalikan alamat email.");
 
-    const domain=domains[Math.floor(Math.random()*domains.length)].domain;
-    let created=false;
-    let lastError;
-
-    for(let i=0;i<4;i++){
-      const address="user"+randomString(11)+"@"+domain;
-      const password=randomString(24)+"A9!";
-      try{
-        await request("/accounts",{
-          method:"POST",
-          headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({address,password})
-        });
-        state.address=address;
-        state.password=password;
-        created=true;
-        break;
-      }catch(error){lastError=error;}
-    }
-
-    if(!created)throw lastError||new Error("Unable to create account.");
-
-    const tokenData=await request("/token",{
-      method:"POST",
-      headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({address:state.address,password:state.password})
-    });
-
-    if(!tokenData.token)throw new Error("Authentication token missing.");
-    state.token=tokenData.token;
+    state.address = data.address;
     saveSession();
 
-    $("emailAddress").textContent=state.address;
-    $("mailStatus").textContent="Mailbox active · Ready to receive";
-    setStatus("online","Connected");
+    $("emailAddress").textContent = state.address;
+    $("mailStatus").textContent = "Mailbox active · Ready to receive";
+    setStatus("online", "Connected");
     toast("Your mailbox is ready");
 
     await refreshInbox();
-    if(state.autoRefresh)startAutoRefresh();
-
-  }catch(error){
+    if (state.autoRefresh) startAutoRefresh();
+  } catch (error) {
     console.error(error);
-    setStatus("","Connection error");
-    $("mailStatus").textContent=error.message;
+    setStatus("", "Connection error");
+    $("mailStatus").textContent = error.message;
+    $("emailAddress").textContent = "Generate your address";
     toast(error.message);
-  }finally{
+  } finally {
     setBusy(false);
   }
 }
 
-async function refreshInbox(){
-  if(!state.token){
+async function refreshInbox() {
+  if (!state.address) {
     toast("Generate an email first");
     return;
   }
-  try{
-    const data=await request("/messages?page=1",{
-      headers:{Authorization:"Bearer "+state.token}
-    });
-    state.messages=getItems(data);
+
+  try {
+    const data = await request("/inboxes/" + state.address + "/messages");
+    state.messages = Array.isArray(data.messages) ? data.messages : [];
     renderMessages();
-    setStatus("online","Connected");
-    $("mailStatus").textContent="Mailbox active · Last checked "+
-      new Date().toLocaleTimeString("id-ID",{hour:"2-digit",minute:"2-digit"});
-  }catch(error){
+    setStatus("online", "Connected");
+    $("mailStatus").textContent = "Mailbox active · Last checked " +
+      new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+  } catch (error) {
     console.error(error);
-    setStatus("","API error");
-    $("mailStatus").textContent=error.message;
+    setStatus("", "API error");
+    $("mailStatus").textContent = error.message;
   }
 }
 
-function renderMessages(){
-  const list=$("messageList");
-  $("messageCount").textContent=state.messages.length+" messages";
+function renderMessages() {
+  const list = $("messageList");
+  $("messageCount").textContent = state.messages.length + " messages";
   list.replaceChildren();
 
-  if(!state.messages.length){
-    const empty=document.createElement("div");
-    empty.className="empty";
-    const icon=document.createElement("div");
-    icon.className="empty-icon";
-    icon.textContent="✉";
-    const title=document.createElement("strong");
-    title.textContent="Your inbox is empty";
-    const desc=document.createElement("p");
-    desc.textContent="Waiting for incoming messages. New emails will appear here.";
-    empty.append(icon,title,desc);
+  if (!state.messages.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty";
+    const icon = document.createElement("div");
+    icon.className = "empty-icon";
+    icon.textContent = "✉";
+    const title = document.createElement("strong");
+    title.textContent = "Your inbox is empty";
+    const desc = document.createElement("p");
+    desc.textContent = "Waiting for incoming messages. New emails will appear here.";
+    empty.append(icon, title, desc);
     list.append(empty);
     return;
   }
 
-  state.messages.forEach((message,index)=>{
-    const item=document.createElement("div");
-    item.className="message";
-    item.style.animationDelay=Math.min(index*35,250)+"ms";
+  state.messages.forEach((message, index) => {
+    const item = document.createElement("div");
+    item.className = "message";
+    item.style.animationDelay = Math.min(index * 35, 250) + "ms";
 
-    const sender=message.from?.name||message.from?.address||"Unknown sender";
-    const avatar=document.createElement("div");
-    avatar.className="avatar";
-    avatar.textContent=sender.charAt(0).toUpperCase();
+    const sender = message.from?.name || message.from?.address || message.sender || "Unknown sender";
+    const avatar = document.createElement("div");
+    avatar.className = "avatar";
+    avatar.textContent = sender.charAt(0).toUpperCase();
 
-    const info=document.createElement("div");
-    info.className="message-info";
-    const senderEl=document.createElement("div");
-    senderEl.className="sender";
-    senderEl.textContent=sender;
-    const subjectEl=document.createElement("div");
-    subjectEl.className="subject";
-    subjectEl.textContent=message.subject||"(No subject)";
-    info.append(senderEl,subjectEl);
+    const info = document.createElement("div");
+    info.className = "message-info";
+    const senderEl = document.createElement("div");
+    senderEl.className = "sender";
+    senderEl.textContent = sender;
+    const subjectEl = document.createElement("div");
+    subjectEl.className = "subject";
+    subjectEl.textContent = message.subject || "(No subject)";
+    info.append(senderEl, subjectEl);
 
-    const time=document.createElement("div");
-    time.className="message-time";
-    time.textContent=message.createdAt?new Date(message.createdAt).toLocaleTimeString("id-ID",{
-      hour:"2-digit",minute:"2-digit"
-    }):"";
+    const time = document.createElement("div");
+    time.className = "message-time";
+    const date = message.createdAt || message.created_at || message.date;
+    time.textContent = date ? new Date(date).toLocaleTimeString("id-ID", {
+      hour: "2-digit", minute: "2-digit"
+    }) : "";
 
-    item.append(avatar,info,time);
-    item.addEventListener("click",()=>openMessage(message.id));
+    item.append(avatar, info, time);
+    item.addEventListener("click", () => openMessage(message.id));
     list.append(item);
   });
 }
 
-async function openMessage(id){
-  if(!state.token)return;
+async function openMessage(id) {
+  if (!state.address || !id) return;
   $("reader").classList.add("show");
-  $("readSubject").textContent="Loading message...";
-  $("readMeta").textContent="Fetching email details...";
-  $("readBody").textContent="";
+  $("readSubject").textContent = "Loading message...";
+  $("readMeta").textContent = "Fetching email details...";
+  $("readBody").textContent = "";
   $("otpBox").classList.remove("show");
 
-  try{
-    const message=await request("/messages/"+encodeURIComponent(id),{
-      headers:{Authorization:"Bearer "+state.token}
-    });
-    state.selected=message;
-    $("readSubject").textContent=message.subject||"(No subject)";
-    $("readMeta").textContent=
-      "FROM: "+(message.from?.address||"Unknown")+
-      "\nTO: "+state.address+
-      "\nDATE: "+(message.createdAt?new Date(message.createdAt).toLocaleString("id-ID"):"-");
+  try {
+    const data = await request(
+      "/inboxes/" + state.address + "/messages/" + encodeURIComponent(id)
+    );
+    const message = data.message || data;
+    state.selected = message;
 
-    let body="";
-    if(Array.isArray(message.text)&&message.text.length)body=message.text.join("\n");
-    else if(typeof message.text==="string")body=message.text;
-    else if(Array.isArray(message.html)&&message.html.length)body=htmlToText(message.html.join("\n"));
-    else if(typeof message.html==="string")body=htmlToText(message.html);
-    else body=message.intro||"No message content.";
+    $("readSubject").textContent = message.subject || "(No subject)";
+    const from = message.from?.address || message.from || message.sender || "Unknown";
+    const date = message.createdAt || message.created_at || message.date;
+    $("readMeta").textContent =
+      "FROM: " + from +
+      "\nTO: " + state.address +
+      "\nDATE: " + (date ? new Date(date).toLocaleString("id-ID") : "-");
 
-    $("readBody").textContent=body;
-    const otp=detectOTP((message.subject||"")+" "+body);
-    if(otp){
+    let body = "";
+    if (Array.isArray(message.text)) body = message.text.join("\n");
+    else if (typeof message.text === "string") body = message.text;
+    else if (Array.isArray(message.html)) body = htmlToText(message.html.join("\n"));
+    else if (typeof message.html === "string") body = htmlToText(message.html);
+    else body = message.intro || message.preview || "No message content.";
+
+    $("readBody").textContent = body;
+    const otp = detectOTP((message.subject || "") + " " + body);
+    if (otp) {
       $("otpBox").classList.add("show");
-      $("otpValue").textContent=otp;
+      $("otpValue").textContent = otp;
     }
-    $("reader").scrollIntoView({behavior:"smooth",block:"start"});
-  }catch(error){
+    $("reader").scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (error) {
     console.error(error);
-    $("readSubject").textContent="Unable to load message";
-    $("readMeta").textContent=error.message;
-    $("readBody").textContent="Please try again.";
+    $("readSubject").textContent = "Unable to load message";
+    $("readMeta").textContent = error.message;
+    $("readBody").textContent = "Please try again.";
   }
 }
 
-function htmlToText(html){
-  const doc=new DOMParser().parseFromString(html,"text/html");
-  doc.querySelectorAll("script,style,iframe,object,embed,form").forEach(el=>el.remove());
-  return doc.body.textContent||"";
+function htmlToText(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  doc.querySelectorAll("script,style,iframe,object,embed,form").forEach(el => el.remove());
+  return doc.body.textContent || "";
 }
 
-function detectOTP(text){
-  const patterns=[
+function detectOTP(text) {
+  const patterns = [
     /(?:otp|verification|verify|code|kode|pin)[^\d]{0,35}(\d{4,8})/i,
     /\b(\d{6})\b/
   ];
-  for(const pattern of patterns){
-    const match=text.match(pattern);
-    if(match)return match[1];
+  for (const pattern of patterns) {
+    const match = text.match(pattern);
+    if (match) return match[1];
   }
   return null;
 }
 
-function startAutoRefresh(){
+function startAutoRefresh() {
   clearInterval(state.timer);
-  state.timer=setInterval(()=>{
-    if(state.autoRefresh&&state.token&&!state.busy)refreshInbox();
-  },10000);
+  state.timer = setInterval(() => {
+    if (state.autoRefresh && state.address && !state.busy) refreshInbox();
+  }, 10000);
 }
 
-async function copyText(text){
-  if(!text){toast("Nothing to copy");return;}
-  try{
+async function copyText(text) {
+  if (!text) {
+    toast("Nothing to copy");
+    return;
+  }
+  try {
     await navigator.clipboard.writeText(text);
-  }catch{
-    const area=document.createElement("textarea");
-    area.value=text;
+  } catch {
+    const area = document.createElement("textarea");
+    area.value = text;
     document.body.append(area);
     area.select();
     document.execCommand("copy");
@@ -1567,63 +1546,63 @@ async function copyText(text){
   toast("Copied to clipboard");
 }
 
-function restoreSession(){
-  try{
-    const saved=JSON.parse(sessionStorage.getItem("tempmail_session"));
-    if(!saved?.address||!saved?.token)return false;
-    state.address=saved.address;
-    state.password=saved.password||"";
-    state.token=saved.token;
-    $("emailAddress").textContent=state.address;
-    $("mailStatus").textContent="Restoring mailbox...";
-    setStatus("loading","Restoring");
+function restoreSession() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem("tempmail_session"));
+    if (!saved?.address) return false;
+    state.address = saved.address;
+    $("emailAddress").textContent = state.address;
+    $("mailStatus").textContent = "Restoring mailbox...";
+    setStatus("loading", "Restoring");
     refreshInbox();
-    if(state.autoRefresh)startAutoRefresh();
+    if (state.autoRefresh) startAutoRefresh();
     return true;
-  }catch{return false;}
+  } catch {
+    return false;
+  }
 }
 
 /* Main controls */
-$("generateBtn").addEventListener("click",generateMailbox);
-$("refreshBtn").addEventListener("click",refreshInbox);
-$("copyBtn").addEventListener("click",()=>copyText(state.address));
-$("backBtn").addEventListener("click",()=>$("reader").classList.remove("show"));
-$("copyOtp").addEventListener("click",()=>copyText($("otpValue").textContent));
+$("generateBtn").addEventListener("click", generateMailbox);
+$("refreshBtn").addEventListener("click", refreshInbox);
+$("copyBtn").addEventListener("click", () => copyText(state.address));
+$("backBtn").addEventListener("click", () => $("reader").classList.remove("show"));
+$("copyOtp").addEventListener("click", () => copyText($("otpValue").textContent));
 
-$("autoRefresh").addEventListener("click",()=>{
-  state.autoRefresh=!state.autoRefresh;
-  $("autoRefresh").textContent=state.autoRefresh?"● Auto refresh ON":"○ Auto refresh OFF";
-  if(state.autoRefresh){
-    if(state.token)startAutoRefresh();
+$("autoRefresh").addEventListener("click", () => {
+  state.autoRefresh = !state.autoRefresh;
+  $("autoRefresh").textContent = state.autoRefresh ? "● Auto refresh ON" : "○ Auto refresh OFF";
+  if (state.autoRefresh) {
+    if (state.address) startAutoRefresh();
     toast("Auto refresh enabled");
-  }else{
+  } else {
     clearInterval(state.timer);
     toast("Auto refresh disabled");
   }
 });
 
 /* Developer dialog */
-function closeDeveloperInfo(){
+function closeDeveloperInfo() {
   $("devModal").classList.remove("show");
-  document.body.style.overflow="";
-  sessionStorage.setItem("dev_info_seen","1");
+  document.body.style.overflow = "";
+  sessionStorage.setItem("dev_info_seen", "1");
 }
 
-$("closeModalTop").addEventListener("click",closeDeveloperInfo);
-$("closeModalBottom").addEventListener("click",closeDeveloperInfo);
-$("devModal").addEventListener("click",event=>{
-  if(event.target===$("devModal"))closeDeveloperInfo();
+$("closeModalTop").addEventListener("click", closeDeveloperInfo);
+$("closeModalBottom").addEventListener("click", closeDeveloperInfo);
+$("devModal").addEventListener("click", event => {
+  if (event.target === $("devModal")) closeDeveloperInfo();
 });
 
-if(!sessionStorage.getItem("dev_info_seen")){
-  setTimeout(()=>{
+if (!sessionStorage.getItem("dev_info_seen")) {
+  setTimeout(() => {
     $("devModal").classList.add("show");
-    document.body.style.overflow="hidden";
-  },250);
+    document.body.style.overflow = "hidden";
+  }, 250);
 }
 
 /* Initialize */
-if(!restoreSession())setStatus("","Disconnected");
+if (!restoreSession()) setStatus("", "Disconnected");
 
 })();
 </script>
